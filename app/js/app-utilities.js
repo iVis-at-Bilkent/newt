@@ -4002,6 +4002,15 @@ appUtilities.setMapProperties = function (mapProperties, _chiseInstance) {
   }
   // refresh map with new settings
   chiseInstance.setShowComplexName(currentGeneralProperties.showComplexName);
+
+  var sbgnvizInstance = this.getActiveSbgnvizInstance()
+
+  if (sbgnvizInstance) {
+    sbgnvizInstance.setCalculateBoundaryPadding(
+      currentGeneralProperties.calculateBoundaryPadding
+    );
+  }
+
   chiseInstance.refreshPaddings(); // Refresh/recalculate paddings
 
   cy.edges().css("arrow-scale", currentGeneralProperties.arrowScale);
