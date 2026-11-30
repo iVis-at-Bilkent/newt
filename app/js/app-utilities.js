@@ -851,6 +851,7 @@ appUtilities.defaultLayoutProperties = {
     thresholdIncrementDeg: 5,
     edgeSeparation: 8,
     quasiOrthogonal: false,
+    compaction: true,
   },
   boundaryNodeConstraint: function (node) {
     var boundaryParentId = node.data('boundaryParentId');

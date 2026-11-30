@@ -299,6 +299,7 @@ var LayoutPropertiesView = Backbone.View.extend({
         thresholdIncrementDeg: currentLayoutProperties.orse.thresholdIncrementDeg,
         edgeSeparation: currentLayoutProperties.orse.edgeSeparation,
         quasiOrthogonal: currentLayoutProperties.orse.quasiOrthogonal,
+        compaction: currentLayoutProperties.orse.compaction,
         // From the defaults: layout settings undo copies the current settings as JSON,
         // which drops functions.
         boundaryNodeConstraint: appUtilities.defaultLayoutProperties.boundaryNodeConstraint,
@@ -557,6 +558,8 @@ var LayoutPropertiesView = Backbone.View.extend({
           );
           currentLayoutProperties.orse.quasiOrthogonal =
             document.getElementById("orse-quasi-orthogonal").checked;
+          currentLayoutProperties.orse.compaction =
+            document.getElementById("orse-compaction").checked;
         }
 
         // reset currentLayoutProperties in scratch pad
