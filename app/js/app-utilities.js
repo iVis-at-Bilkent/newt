@@ -4266,6 +4266,31 @@ appUtilities.launchWithModelFile = function () {
   }
 };
 
+appUtilities.resetDefaultBackgroundImages = function (chiseInstance) {
+  if (!chiseInstance || !chiseInstance.elementUtilities) return;
+  var defaultProps = chiseInstance.elementUtilities.getDefaultProperties();
+  var bgKeys = [
+    "background-image",
+    "background-fit",
+    "background-position-x",
+    "background-position-y",
+    "background-width",
+    "background-height"
+  ];
+  for (var cls in defaultProps) {
+    if (!defaultProps[cls]) continue;
+    bgKeys.forEach(function (key) {
+      if (defaultProps[cls][key]) {
+        chiseInstance.undoRedoActionFunctions.setDefaultProperty({
+          class: cls,
+          name: key,
+          value: ""
+        });
+      }
+    });
+  }
+};
+
 appUtilities.processFileInput = function (file, fileExtension, chiseInstance, cy, paramObj, optionalFileContent, invalidityWarning, uploadMethod, loadCallbackSBGNMLValidity, loadCallbackAnnotationLayers) {
   
   chiseInstance.startSpinner("paths-byURL-spinner");
@@ -4364,12 +4389,14 @@ appUtilities.processFileInput = function (file, fileExtension, chiseInstance, cy
   if (cy.elements().length !== 0) {
     appUtilities.promptConfirmationView.render(() => {
         setTimeout(() => {
+            appUtilities.resetDefaultBackgroundImages(chiseInstance);
             caller.apply(chiseInstance, params);
         }, 150);
     }, () => {
       stopSpinner();
     });
   } else {
+    appUtilities.resetDefaultBackgroundImages(chiseInstance);
     caller.apply(chiseInstance, params);
   }
 };

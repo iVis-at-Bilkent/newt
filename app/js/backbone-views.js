@@ -1356,7 +1356,7 @@ var MapTabGeneralPanel = GeneralPropertiesParentView.extend({
     
     // Apply user profile only on FIRST render of this tab (new tab creation),
     // not on every tab switch. This preserves per-tab settings independence.
-    if (appUtilities.hasUserProfile() && !appUtilities.getScratch(cy, 'profileApplied')) {
+    if (appUtilities.hasUserProfile() && !appUtilities.getScratch(cy, 'profileApplied') && cy.nodes().length === 0) {
       const userProfile = appUtilities.getUserProfile();
 
       currentGeneralProperties = Object.assign({}, currentGeneralProperties, userProfile.generalProperties);

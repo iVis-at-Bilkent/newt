@@ -82,6 +82,7 @@ module.exports = function() {
     var chiseInstance = appUtilities.getActiveChiseInstance();
     var textXml = (new XMLSerializer()).serializeToString(chiseInstance.loadXMLDoc("app/samples/"+filename));
     validateSBGNML(textXml);
+    appUtilities.resetDefaultBackgroundImages(chiseInstance);
     return chiseInstance.loadSample(filename, 'app/samples/', function () {
       appUtilities.restoreBoundaryNodes();
       if (typeof callback !== 'undefined') {
@@ -1116,8 +1117,8 @@ module.exports = function() {
             classBgColor = appUtilities.mapColorSchemes[currentGeneralProperties.mapColorScheme]['values'][nodeClass];
             // nodeClass may not be defined in the defaultProperties (for edges, for example)
             
-            var bgObj = chiseInstance.elementUtilities.getBackgroundImageObjs(cy.nodes());
-            chiseInstance.removeBackgroundImage(cy.nodes(), bgObj);
+            // var bgObj = chiseInstance.elementUtilities.getBackgroundImageObjs(cy.nodes());
+            // chiseInstance.removeBackgroundImage(cy.nodes(), bgObj);
             if(nodeClass in chiseInstance.elementUtilities.getDefaultProperties()){
               chiseInstance.undoRedoActionFunctions.setDefaultProperty({class: nodeClass, name: 'background-image', value: ''});
               chiseInstance.undoRedoActionFunctions.setDefaultProperty({class: nodeClass, name: 'background-color', value: classBgColor});
