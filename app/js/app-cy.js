@@ -1939,11 +1939,43 @@ module.exports = function (chiseInstance) {
     );
   }
 
+  function registerBoundaryDragUndo(ur) {
+    var defaultDrag = ur.actions.drag;
+
+    function replayDrag(args, direction, fallback) {
+      var movedNodes = args.nodes.union(args.nodes.descendants());
+      if (movedNodes.union(args.nodes.ancestors()).filter('[boundaryParentId]').empty()) {
+        return fallback(args);
+      }
+
+      // Match the renderer: move every child before position events reach CHISE.
+      var leaves = movedNodes.not(':parent, :locked');
+      leaves.silentPositions(function (node) {
+        var position = node.position();
+        return {
+          x: position.x + direction * args.positionDiff.x,
+          y: position.y + direction * args.positionDiff.y
+        };
+      });
+      leaves.emitAndNotify('position');
+
+      cy.elements().unselect();
+      return { nodes: args.nodes, positionDiff: args.positionDiff, move: true };
+    }
+
+    ur.action('drag', function (args) {
+      return args.move ? replayDrag(args, 1, defaultDrag._do) : defaultDrag._do(args);
+    }, function (args) {
+      return replayDrag(args, -1, defaultDrag._undo);
+    });
+  }
+
   function registerUndoRedoActions() { // only if undoRedo is set
     // get ur extension instance for cy
     var ur = cy.undoRedo();
     var defaultLayout = ur.actions.layout;
 
+    registerBoundaryDragUndo(ur);
     registerLayoutPropertiesUndo(ur, defaultLayout);
 
     if (typeof cy.orseUndoRedo === 'function') {
@@ -2732,29 +2764,6 @@ module.exports = function (chiseInstance) {
     });
 
     cy.nodeEditing({
-      // Save boundary nodes separately: resize history otherwise stores dimensions only
-      getResizeState: function (node) {
-        var parents = node.union(node.descendants());
-        return cy.nodes().filter(function (ele) {
-          var parentId = ele.data('boundaryParentId');
-          return parentId && parents.some(function (parent) {
-            return parent.id() === parentId;
-          });
-        }).map(function (ele) {
-          var pos = ele.position();
-          return { id: ele.id(), x: pos.x, y: pos.y };
-        });
-      },
-      restoreResizeState: function (node, positions) {
-        (positions || []).forEach(function (position) {
-          var boundaryNode = cy.getElementById(position.id);
-          if (boundaryNode.empty()) return;
-          var listeners = boundaryNode.scratch('boundaryListeners');
-          if (listeners && listeners.restorePosition) {
-            listeners.restorePosition(position);
-          }
-        });
-      },
       padding: 2, // spacing between node and grapples/rectangle
       undoable: appUtilities.undoable, // and if cy.undoRedo exists
       // Arrow movement and its undo action are handled by keyboard-shortcuts.js.
@@ -3100,6 +3109,37 @@ module.exports = function (chiseInstance) {
       }
     });
     
+    // Node editing records the dimensions. Save positions for boundary nodes too.
+    var boundaryPositionsBeforeDrag;
+    var boundaryPositionsBeforeReplay;
+
+    function getBoundaryPositions(node) {
+      var parents = node.union(node.descendants());
+      return cy.nodes('[boundaryParentId]').filter(function (boundaryNode) {
+        return parents.hasElementWithId(boundaryNode.data('boundaryParentId'));
+      }).map(function (boundaryNode) {
+        var position = boundaryNode.position();
+        return { id: boundaryNode.id(), x: position.x, y: position.y };
+      });
+    }
+
+    cy.on('nodeediting.resizestart', function (event, type, node) {
+      boundaryPositionsBeforeDrag = getBoundaryPositions(node);
+    });
+
+    cy.on('beforeDo', function (event, actionName, args) {
+      if (actionName === 'resize' && boundaryPositionsBeforeDrag) {
+        args.boundaryPositions = boundaryPositionsBeforeDrag;
+        boundaryPositionsBeforeDrag = undefined;
+      }
+    });
+
+    cy.on('beforeUndo beforeRedo', function (event, actionName, args) {
+      if (actionName === 'resize' && args.boundaryPositions) {
+        boundaryPositionsBeforeReplay = getBoundaryPositions(args.node);
+      }
+    });
+
     // To redraw expand/collapse cue after resize
     cy.on("nodeediting.resizeend", function (e, type, node) {
       refreshLogicalOperatorLabelSize(node.collection());
@@ -3213,6 +3253,17 @@ module.exports = function (chiseInstance) {
       }
       else if (actionName === "annotationSetElement" || actionName === "annotationSetLayer") {
         annotationLayers.syncUIAfterUndoRedo();
+      }
+    });
+
+    // Restore after the resize and style refreshes. Position events update CHISE's boundary offsets.
+    cy.on('afterUndo afterRedo', function (event, actionName, args, res) {
+      if (actionName === 'resize' && args.boundaryPositions) {
+        args.boundaryPositions.forEach(function (position) {
+          cy.getElementById(position.id).position({ x: position.x, y: position.y });
+        });
+        res.boundaryPositions = boundaryPositionsBeforeReplay;
+        boundaryPositionsBeforeReplay = undefined;
       }
     });
 
