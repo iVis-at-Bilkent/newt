@@ -1941,32 +1941,95 @@ module.exports = function (chiseInstance) {
 
   function registerBoundaryDragUndo(ur) {
     var defaultDrag = ur.actions.drag;
+    var pendingDrag;
 
-    function replayDrag(args, direction, fallback) {
-      var movedNodes = args.nodes.union(args.nodes.descendants());
-      if (movedNodes.union(args.nodes.ancestors()).filter('[boundaryParentId]').empty()) {
-        return fallback(args);
-      }
+    cy.on('grabon', 'node', function () {
+      pendingDrag = undefined;
+      if (appUtilities.ctrlKeyDown) return;
 
-      // Match the renderer: move every child before position events reach CHISE.
-      var leaves = movedNodes.not(':parent, :locked');
+      var dragged = this.selected() ? cy.nodes(':selected:visible').union(this) : this;
+      var related = dragged.union(dragged.descendants()).union(dragged.ancestors());
+      if (related.filter('[boundaryParentId]').empty()) return;
+
+      pendingDrag = {
+        target: this,
+        compartmentPaddings: cy.nodes('node:parent[class="compartment"]').map(function (node) {
+          return { node: node, padding: node.numericStyle('padding') };
+        }),
+        positions: cy.nodes(':childless').map(function (node) {
+          var position = node.position();
+          return { id: node.id(), x: position.x, y: position.y };
+        })
+      };
+    });
+
+    cy.on('free', 'node', function () {
+      var drag = pendingDrag;
+      if (!drag || drag.target.id() !== this.id()) return;
+      pendingDrag = undefined;
+      if (appUtilities.ctrlKeyDown) return;
+
+      // Grid and alignment snapping can also move nodes on release.
+      queueMicrotask(function () {
+        if (cy.isDestroyed() || drag.target.removed()) return;
+        var positions = drag.positions.filter(function (saved) {
+          var current = cy.getElementById(saved.id).position();
+          return current && (saved.x !== current.x || saved.y !== current.y);
+        });
+        if (!positions.length) return;
+
+        var historyArgs = drag.historyArgs || {};
+        historyArgs.boundaryPositions = positions;
+        historyArgs.compartmentPaddingChanged = drag.compartmentPaddings.some(function (saved) {
+          return saved.node.numericStyle('padding') !== saved.padding;
+        });
+        if (!drag.historyArgs) {
+          // The default action skips a drag if the grabbed node ends at its starting point.
+          ur.do('drag', historyArgs);
+        }
+      });
+    });
+
+    function applyDragPositions(positions) {
+      var positionsById = new Map(positions.map(function (position) {
+        return [position.id, position];
+      }));
+      var leaves = cy.collection();
+      positionsById.forEach(function (position, id) {
+        leaves.merge(cy.getElementById(id));
+      });
+      var previousPositions = [];
       leaves.silentPositions(function (node) {
         var position = node.position();
-        return {
-          x: position.x + direction * args.positionDiff.x,
-          y: position.y + direction * args.positionDiff.y
-        };
+        previousPositions.push({ id: node.id(), x: position.x, y: position.y });
+        var saved = positionsById.get(node.id());
+        return { x: saved.x, y: saved.y };
       });
       leaves.emitAndNotify('position');
+      return previousPositions;
+    }
 
+    function restoreDragPositions(args) {
+      var previousPositions = applyDragPositions(args.boundaryPositions);
       cy.elements().unselect();
-      return { nodes: args.nodes, positionDiff: args.positionDiff, move: true };
+      return Object.assign({}, args, { move: true, boundaryPositions: previousPositions });
     }
 
     ur.action('drag', function (args) {
-      return args.move ? replayDrag(args, 1, defaultDrag._do) : defaultDrag._do(args);
+      if (args.move && args.boundaryPositions) return restoreDragPositions(args);
+
+      var result = defaultDrag._do(args);
+      if (args.firstTime && pendingDrag) pendingDrag.historyArgs = result;
+      return result;
     }, function (args) {
-      return replayDrag(args, -1, defaultDrag._undo);
+      return args.boundaryPositions ? restoreDragPositions(args) : defaultDrag._undo(args);
+    });
+
+    // A padding refresh can snap boundary nodes again after the initial restore.
+    cy.on('afterUndo afterRedo', function (event, actionName, args) {
+      if (actionName === 'drag' && args.boundaryPositions && args.compartmentPaddingChanged) {
+        applyDragPositions(args.boundaryPositions);
+      }
     });
   }
 
@@ -3115,9 +3178,10 @@ module.exports = function (chiseInstance) {
 
     function getBoundaryPositions(node) {
       var parents = node.union(node.descendants());
-      return cy.nodes('[boundaryParentId]').filter(function (boundaryNode) {
+      var boundaryNodes = cy.nodes('[boundaryParentId]').filter(function (boundaryNode) {
         return parents.hasElementWithId(boundaryNode.data('boundaryParentId'));
-      }).map(function (boundaryNode) {
+      });
+      return boundaryNodes.union(boundaryNodes.descendants()).not(':parent').map(function (boundaryNode) {
         var position = boundaryNode.position();
         return { id: boundaryNode.id(), x: position.x, y: position.y };
       });
@@ -3182,7 +3246,9 @@ module.exports = function (chiseInstance) {
 
     cy.on("afterUndo", function (event, actionName, args, res) {
       refreshUndoRedoButtonsStatus(cy);
-      cy.style().update();
+      if (actionName !== 'drag' || !args.boundaryPositions || args.compartmentPaddingChanged) {
+        cy.style().update();
+      }
       inspectorUtilities.handleSBGNInspector();
 
       var chiseInstance = appUtilities.getActiveChiseInstance();
@@ -3220,7 +3286,9 @@ module.exports = function (chiseInstance) {
 
     cy.on("afterRedo", function (event, actionName, args, res) {
       refreshUndoRedoButtonsStatus(cy);
-      cy.style().update();
+      if (actionName !== 'drag' || !args.boundaryPositions || args.compartmentPaddingChanged) {
+        cy.style().update();
+      }
       inspectorUtilities.handleSBGNInspector();
 
       var chiseInstance = appUtilities.getActiveChiseInstance();
@@ -3259,9 +3327,15 @@ module.exports = function (chiseInstance) {
     // Restore after the resize and style refreshes. Position events update CHISE's boundary offsets.
     cy.on('afterUndo afterRedo', function (event, actionName, args, res) {
       if (actionName === 'resize' && args.boundaryPositions) {
+        var leaves = cy.collection();
+        var positionsById = new Map();
         args.boundaryPositions.forEach(function (position) {
-          cy.getElementById(position.id).position({ x: position.x, y: position.y });
+          leaves.merge(cy.getElementById(position.id));
+          positionsById.set(position.id, { x: position.x, y: position.y });
         });
+        // CHISE must see the compound after all its children have moved.
+        leaves.silentPositions(function (node) { return positionsById.get(node.id()); });
+        leaves.emitAndNotify('position');
         res.boundaryPositions = boundaryPositionsBeforeReplay;
         boundaryPositionsBeforeReplay = undefined;
       }
